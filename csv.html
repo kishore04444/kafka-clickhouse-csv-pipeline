@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>CSV Upload</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", Arial, sans-serif;
+    background: #f5f5f5;
+    margin: 0;
+    padding: 24px;
+    color: #222;
+  }
+  .wrap { max-width: 600px; margin: 60px auto; }
+  .dropzone {
+    border: 2px dashed #bbb;
+    border-radius: 8px;
+    padding: 40px;
+    text-align: center;
+    background: #fafafa;
+    transition: border-color .15s, background .15s;
+  }
+  .dropzone.drag { border-color: #2563eb; background: #eef4ff; }
+  .dropzone p { color: #666; margin: 0 0 12px; }
+  .btn {
+    display: inline-block;
+    padding: 8px 18px;
+    background: #2563eb;
+    color: #fff;
+    border-radius: 6px;
+    cursor: pointer;
+    border: none;
+    font-size: 14px;
+  }
+  .btn:hover { background: #1d4ed8; }
+  input[type=file] { display: none; }
+  .error {
+    margin-top: 16px;
+    padding: 10px 14px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+    border-radius: 6px;
+    font-size: 14px;
+  }
+  .status {
+    margin-top: 16px;
+    padding: 10px 14px;
+    background: #eef4ff;
+    border: 1px solid #bcd3fb;
+    color: #1d4ed8;
+    border-radius: 6px;
+    font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="dropzone" id="dropzone">
+    <p>Drag and drop a CSV file here, or</p>
+    <label class="btn" for="fileInput">Choose file</label>
+    <input type="file" id="fileInput" accept=".csv" />
+  </div>
+
+  <div style="margin-top: 16px;">
+    <button id="clearButton" class="btn" style="background: #dc2626; margin-right: 10px;">Clear all ClickHouse data</button>
+    <button id="refreshButton" class="btn" style="background: #047857;">Refresh status</button>
+  </div>
+
+  <div id="errorBox" class="error" style="display:none;"></div>
+  <div id="statusBox" class="status" style="display:none;"></div>
+</div>
+
+<script>
+  const BACKEND_URL = 'http://localhost:3001';
+  const API_KEY = 'supersecret123';
+
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const errorBox = document.getElementById('errorBox');
+  const statusBox = document.getElementById('statusBox');
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.style.display = 'block';
+  }
+  function clearError() {
+    errorBox.style.display = 'none';
+    errorBox.textContent = '';
+  }
+  function showStatus(msg) {
+    statusBox.textContent = msg;
+    statusBox.style.display = 'block';
+  }
+  function clearStatus() {
+    statusBox.style.display = 'none';
+    statusBox.textContent = '';
+  }
+
+  async function uploadFile(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.csv')) {
+      showError('Please upload a .csv file.');
+      return;
+    }
+    clearError();
+    clearStatus();
+    showStatus('Uploading...');
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const startRes = await fetch(`${BACKEND_URL}/api/upload`, {
+        method: 'POST',
+        headers: {
+          'x-api-key': API_KEY,
+        },
+        body: formData,
+      });
+      const startData = await startRes.json();
+      if (!startRes.ok) {
+        clearStatus();
+        showError(startData.error || 'Upload failed.');
+        return;
+      }
+
+      showStatus('Loading...');
+      pollStatus(startData.jobId);
+    } catch (err) {
+      clearStatus();
+      showError('Could not reach the backend server. Is it running on ' + BACKEND_URL + '?');
+    }
+  }
+
+  async function pollStatus(jobId) {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/status/${jobId}`, {
+        headers: {
+          'x-api-key': API_KEY,
+        },
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        clearStatus();
+        showError(data.error || 'Could not check status.');
+        return;
+      }
+
+      if (data.status === 'loading') {
+        showStatus('Loading...');
+        setTimeout(() => pollStatus(jobId), 1000);
+      } else if (data.status === 'completed') {
+        showStatus(`Completed — ${data.fileName}: ${data.insertedCount} rows stored in ClickHouse.`);
+      } else if (data.status === 'failed') {
+        clearStatus();
+        showError('Failed: ' + (data.error || 'Unknown error.'));
+      }
+    } catch (err) {
+      clearStatus();
+      showError('Lost connection to the backend while checking status.');
+    }
+  }
+
+  fileInput.addEventListener('change', (e) => {
+    uploadFile(e.target.files[0]);
+    e.target.value = '';
+  });
+
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('drag');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('drag');
+    uploadFile(e.dataTransfer.files[0]);
+  });
+</script>
+</body>
+</html>
